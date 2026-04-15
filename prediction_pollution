@@ -1,0 +1,81 @@
+import pandas as pd
+import numpy as np
+
+import matplotlib.pyplot as plt
+
+from sklearn.ensemble import RandomForestRegressor
+from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
+#Chargement des données
+df = pd.read_csv("prediction_pollution.csv")
+df.head()
+#Preparation des données
+df['Measurement date'] = pd.to_datetime(df['Measurement date'])
+df = df.sort_values(['Station code', 'Measurement date'])
+#Nettoyage des colonnes inutiles
+df = df[['Measurement date', 'Station code', 'PM2.5']]
+df.head()
+#Lags(Definition des valeurs passées)
+df['PM2.5_t-1'] = df.groupby('Station code')['PM2.5'].shift(1)
+df['PM2.5_t-2'] = df.groupby('Station code')['PM2.5'].shift(2)
+df['PM2.5_t-24'] = df.groupby('Station code')['PM2.5'].shift(24)
+#Moyennes glissantes
+df['PM2.5_roll_mean_6h'] = df.groupby('Station code')['PM2.5'].transform(lambda x: x.rolling(6).mean())
+df['PM2.5_roll_mean_24h'] = df.groupby('Station code')['PM2.5'].transform(lambda x: x.rolling(24).mean())
+df['PM2.5_roll_std_24h'] = df.groupby('Station code')['PM2.5'].transform(lambda x: x.rolling(24).std())
+#Définition de la cible
+df['target'] = df.groupby('Station code')['PM2.5'].shift(-1)
+#Suppression des lignes avec des valeurs manquantes
+df = df.dropna()
+#Selection des variables
+features = [
+    'PM2.5_t-1',
+    'PM2.5_t-2',
+    'PM2.5_t-24',
+    'PM2.5_roll_mean_6h',
+    'PM2.5_roll_mean_24h',
+    'PM2.5_roll_std_24h'
+]
+
+X = df[features]
+y = df['target']
+#Slipt temporel
+split = int(len(df) * 0.8)
+
+X_train = X.iloc[:split]
+X_test = X.iloc[split:]
+
+y_train = y.iloc[:split]
+y_test = y.iloc[split:]
+#Entrainement du modèle
+model = RandomForestRegressor(n_estimators=200, random_state=42)
+model.fit(X_train, y_train)
+#Prédictions
+y_pred = model.predict(X_test)
+#Evaluation
+mae = mean_absolute_error(y_test, y_pred)
+mse = mean_squared_error(y_test, y_pred)
+r2 = r2_score(y_test, y_pred)
+print(f"MAE: {mae:.2f}")
+print(f"MSE: {mse:.2f}")
+print(f"R²: {r2:.2f}")
+#Visualisation des résultats
+plt.figure(figsize=(12,5))
+
+plt.plot(y_test.values[:200], label="Réel")
+plt.plot(y_pred[:200], label="Prédit")
+
+plt.legend()
+plt.title("Prédiction du PM2.5 (Time Series ML)")
+plt.show()
+#Analyse des erreurs
+errors = y_test - y_pred
+
+plt.figure(figsize=(8,5))
+plt.hist(errors, bins=50)
+plt.title("Distribution des erreurs")
+plt.show()
+#Sauvegarde du modele
+import joblib
+
+joblib.dump(model, "pm25_timeseries_model.pkl")
+
